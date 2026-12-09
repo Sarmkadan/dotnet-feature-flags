@@ -40,6 +40,11 @@ public static class DependencyInjectionExtensions
         services.AddScoped<IFeatureFlagRepository, FeatureFlagRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 
+        // Audit entries are queued and written by a background worker that drains on shutdown
+        services.AddSingleton<AuditLogger>();
+        services.AddSingleton<IAuditLogger>(sp => sp.GetRequiredService<AuditLogger>());
+        services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<AuditLogger>());
+
         // Register cache service
         services.AddScoped<ICacheService, InMemoryCacheService>();
         services.AddScoped<IFeatureFlagCache, FeatureFlagCache>();

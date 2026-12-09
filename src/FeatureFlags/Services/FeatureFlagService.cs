@@ -28,6 +28,7 @@ public class FeatureFlagService : IFeatureFlagService {
     private readonly IFlagEvaluationLogService _evaluationLogService;
     private readonly IFeatureFlagCache? _featureFlagCache;
     private readonly IEventBus? _eventBus;
+    private readonly IAuditLogger? _auditLogger;
     private readonly FeatureFlagOptions _options;
     private readonly ILogger<FeatureFlagService> _logger;
 
@@ -40,7 +41,8 @@ public class FeatureFlagService : IFeatureFlagService {
         IOptions<FeatureFlagOptions> options,
         ILogger<FeatureFlagService> logger,
         IFeatureFlagCache? featureFlagCache = null,
-        IEventBus? eventBus = null)
+        IEventBus? eventBus = null,
+        IAuditLogger? auditLogger = null)
     {
         _featureFlagRepository = featureFlagRepository;
         _auditLogRepository = auditLogRepository;
@@ -49,6 +51,7 @@ public class FeatureFlagService : IFeatureFlagService {
         _evaluationLogService = evaluationLogService;
         _featureFlagCache = featureFlagCache;
         _eventBus = eventBus;
+        _auditLogger = auditLogger;
         _options = options.Value;
         _logger = logger;
     }
@@ -746,7 +749,11 @@ public class FeatureFlagService : IFeatureFlagService {
                 Description = description
             };
 
-            await _auditLogRepository.AddAsync(auditLog);
+            // Queue for background persistence when available; otherwise write synchronously.
+            if (_auditLogger is not null)
+                await _auditLogger.LogAsync(auditLog);
+            else
+                await _auditLogRepository.AddAsync(auditLog);
         }
         catch (Exception ex) when (ex is not FeatureFlagException)
         {
