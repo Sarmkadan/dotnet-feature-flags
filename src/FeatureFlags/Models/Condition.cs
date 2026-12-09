@@ -127,8 +127,13 @@ public sealed class Condition : IEquatable<Condition>
     /// Evaluates the condition against a provided value from the user context.
     /// Supports string comparisons including case-insensitive matching.
     /// </summary>
+    /// <param name="contextValue">The user context value to compare, or <c>null</c> if the attribute is missing.</param>
+    /// <returns><c>true</c> if the context value matches; otherwise, <c>false</c>.</returns>
+    /// <exception cref="ArgumentException">Thrown if the condition is malformed (see <see cref="ConditionValidation.EnsureValid"/>).</exception>
     public bool Evaluate(string? contextValue)
     {
+        this.EnsureValid();
+
         if (contextValue is null)
             return false;
 
