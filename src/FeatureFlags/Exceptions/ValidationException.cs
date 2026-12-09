@@ -15,6 +15,12 @@ public class ValidationException : FeatureFlagException
     public Dictionary<string, string> Errors { get; } = new();
 
     /// <summary>
+    /// Gets the name of the first field that failed validation, if any errors are present.
+    /// Returns the first key from the <see cref="Errors"/> dictionary, or <c>null</c> if no errors exist.
+    /// </summary>
+    public string? FailedField => Errors?.Keys.FirstOrDefault();
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="ValidationException"/> class with a specified error message.
     /// </summary>
     /// <param name="message">The message that describes the validation error.</param>

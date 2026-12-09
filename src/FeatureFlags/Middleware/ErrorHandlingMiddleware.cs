@@ -73,6 +73,19 @@ public sealed class ErrorHandlingMiddleware
             response.StatusCode = BadRequestStatusCode;
             response.Message = ffEx.Message;
             response.ErrorCode = ffEx.GetType().Name;
+
+            // Include structured field information for validation/configuration exceptions
+            if (ffEx is ValidationException validationEx)
+            {
+                response.FailedField = validationEx.FailedField;
+                response.Errors = validationEx.Errors?.Count > 0
+                    ? validationEx.Errors
+                    : null;
+            }
+            else if (ffEx is ConfigurationException configEx)
+            {
+                response.FailedField = configEx.FailedField;
+            }
         }
         else if (exception is KeyNotFoundException)
         {
@@ -113,8 +126,10 @@ public sealed class ErrorHandlingMiddleware
         public int StatusCode { get; set; }
         public string Message { get; set; } = string.Empty;
         public string ErrorCode { get; set; } = string.Empty;
+        public string? FailedField { get; set; }
+        public Dictionary<string, string>? Errors { get; set; }
         public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 
-        public override string ToString() => $"ErrorResponse {{ StatusCode = {StatusCode}, Message = {Message}, ErrorCode = {ErrorCode}, Timestamp = {Timestamp} }}";
+        public override string ToString() => $"ErrorResponse {{ StatusCode = {StatusCode}, Message = {Message}, ErrorCode = {ErrorCode}, FailedField = {FailedField}, Timestamp = {Timestamp} }}";
     }
 }
