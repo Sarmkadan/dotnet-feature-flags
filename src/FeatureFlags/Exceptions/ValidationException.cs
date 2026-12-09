@@ -18,6 +18,7 @@ public class ValidationException : FeatureFlagException
     /// Initializes a new instance of the <see cref="ValidationException"/> class with a specified error message.
     /// </summary>
     /// <param name="message">The message that describes the validation error.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
     public ValidationException(string message) : base(message, "VALIDATION_ERROR")
     {
     }
@@ -27,6 +28,7 @@ public class ValidationException : FeatureFlagException
     /// </summary>
     /// <param name="message">The message that describes the validation error.</param>
     /// <param name="errors">A dictionary of field names to their corresponding validation error messages.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
     public ValidationException(string message, Dictionary<string, string> errors) : base(message, "VALIDATION_ERROR")
     {
         Errors = errors;
@@ -37,6 +39,7 @@ public class ValidationException : FeatureFlagException
     /// </summary>
     /// <param name="message">The message that describes the validation error.</param>
     /// <param name="innerException">The exception that is the cause of the current exception.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
     public ValidationException(string message, Exception innerException) : base(message, "VALIDATION_ERROR", innerException)
     {
     }
@@ -47,11 +50,32 @@ public class ValidationException : FeatureFlagException
 /// </summary>
 public class WebhookValidationException : ValidationException
 {
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WebhookValidationException"/> class with a specified error message.
+    /// </summary>
+    /// <param name="message">The message that describes the validation error.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
     public WebhookValidationException(string message) : base(message)
     {
     }
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WebhookValidationException"/> class with a specified error message and a collection of field errors.
+    /// </summary>
+    /// <param name="message">The message that describes the validation error.</param>
+    /// <param name="errors">A dictionary of field names to their corresponding validation error messages.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
     public WebhookValidationException(string message, Dictionary<string, string> errors) : base(message, errors)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WebhookValidationException"/> class with a specified error message and a reference to the inner exception.
+    /// </summary>
+    /// <param name="message">The message that describes the validation error.</param>
+    /// <param name="innerException">The exception that is the cause of the current exception.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="message"/> is <c>null</c>.</exception>
+    public WebhookValidationException(string message, Exception innerException) : base(message, innerException)
     {
     }
 }

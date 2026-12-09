@@ -190,31 +190,23 @@ public class ValidationExceptionTests
     }
 
     /// <summary>
-    /// Verifies that constructing a ValidationException with a null message results in a non-null Message property (as per base Exception behavior) and correct ErrorCode.
+    /// Verifies that constructing a ValidationException with a null message throws ArgumentNullException.
     /// </summary>
     [Fact]
-    public void ValidationException_WithNullMessage_SetsMessageToNull()
+    public void ValidationException_WithNullMessage_ThrowsArgumentNullException()
     {
-        // Arrange & Act
-        var ex = new ValidationException(null!);
-
-        // Assert - Exception constructor handles null message
-        Assert.NotNull(ex.Message);
-        Assert.Equal("VALIDATION_ERROR", ex.ErrorCode);
+        // Arrange & Act & Assert
+        Assert.Throws<ArgumentNullException>(() => new ValidationException(null!));
     }
 
     /// <summary>
-    /// Verifies that constructing a WebhookValidationException with a null message results in a non-null Message property and correct ErrorCode.
+    /// Verifies that constructing a WebhookValidationException with a null message throws ArgumentNullException.
     /// </summary>
     [Fact]
-    public void WebhookValidationException_WithNullMessage_SetsMessageToNull()
+    public void WebhookValidationException_WithNullMessage_ThrowsArgumentNullException()
     {
-        // Arrange & Act
-        var ex = new WebhookValidationException(null!);
-
-        // Assert - Exception constructor handles null message
-        Assert.NotNull(ex.Message);
-        Assert.Equal("VALIDATION_ERROR", ex.ErrorCode);
+        // Arrange & Act & Assert
+        Assert.Throws<ArgumentNullException>(() => new WebhookValidationException(null!));
     }
 
     /// <summary>

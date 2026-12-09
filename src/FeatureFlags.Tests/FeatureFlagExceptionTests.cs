@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using FeatureFlags.Exceptions;
 using Xunit;
 
@@ -149,5 +150,48 @@ public class FeatureFlagExceptionTests
         Assert.IsAssignableFrom<FeatureFlagException>(invalid);
         Assert.IsAssignableFrom<FeatureFlagException>(rule);
         Assert.IsAssignableFrom<FeatureFlagException>(data);
+    }
+
+    /// <summary>
+    /// Verifies that all exception types in the FeatureFlagException hierarchy have consistent constructor shapes:
+    /// - (string message)
+    /// - (string message, Exception innerException)
+    /// and that they all reject null messages with ArgumentNullException while accepting empty messages.
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(FeatureFlagException))]
+    [InlineData(typeof(FeatureFlagNotFoundException))]
+    [InlineData(typeof(InvalidFeatureFlagException))]
+    [InlineData(typeof(RuleEvaluationException))]
+    [InlineData(typeof(FeatureFlagDataException))]
+    [InlineData(typeof(ValidationException))]
+    [InlineData(typeof(WebhookValidationException))]
+    [InlineData(typeof(ConfigurationException))]
+    [InlineData(typeof(DatabaseConfigurationException))]
+    [InlineData(typeof(HttpClientConfigurationException))]
+    [InlineData(typeof(InvalidFlagDefinitionException))]
+    public void AllExceptionTypes_HaveConsistentConstructors(Type exceptionType)
+    {
+        // Verify (string message) constructor exists
+        var messageCtor = exceptionType.GetConstructor(new[] { typeof(string) });
+        Assert.NotNull(messageCtor);
+
+        // Verify (string message, Exception innerException) constructor exists
+        var messageInnerCtor = exceptionType.GetConstructor(new[] { typeof(string), typeof(Exception) });
+        Assert.NotNull(messageInnerCtor);
+
+        // Verify null message throws ArgumentNullException for (string) constructor
+        var nullMessageEx = Assert.Throws<TargetInvocationException>(() => messageCtor!.Invoke(new object?[] { null }));
+        Assert.IsType<ArgumentNullException>(nullMessageEx.InnerException);
+
+        // Verify null message throws ArgumentNullException for (string, Exception) constructor
+        var nullMessageInnerEx = Assert.Throws<TargetInvocationException>(() => messageInnerCtor!.Invoke(new object?[] { null, new Exception() }));
+        Assert.IsType<ArgumentNullException>(nullMessageInnerEx.InnerException);
+
+        // Verify empty message is accepted by (string) constructor
+        Assert.Null(Record.Exception(() => messageCtor!.Invoke(new object?[] { string.Empty })));
+
+        // Verify empty message is accepted by (string, Exception) constructor
+        Assert.Null(Record.Exception(() => messageInnerCtor!.Invoke(new object?[] { string.Empty, new Exception() })));
     }
 }
