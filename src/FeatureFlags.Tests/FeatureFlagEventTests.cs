@@ -765,6 +765,144 @@ public sealed class FeatureFlagEventTests
         _logger.LogInformation("Finished {TestMethod}", nameof(EventBus_PublishAsync_ErrorCallback_InvokedOnFailure));
     }
 
+    [Fact]
+    public async Task EventBus_PublishAsync_WithZeroSubscribers_DoesNotThrow()
+    {
+        _logger.LogInformation("Starting {TestMethod}", nameof(EventBus_PublishAsync_WithZeroSubscribers_DoesNotThrow));
+        // Arrange
+        var eventBus = new EventBus(_logger);
+        var @event = new FeatureFlagEvent
+        {
+            EventType = "FeatureFlagCreated",
+            FeatureFlagId = 1,
+            FeatureFlagKey = "test-flag"
+        };
+
+        // Act & Assert - Should not throw
+        await eventBus.PublishAsync(@event);
+
+        // Assert - If we get here, no exception was thrown
+        Assert.True(true);
+        _logger.LogInformation("Finished {TestMethod}", nameof(EventBus_PublishAsync_WithZeroSubscribers_DoesNotThrow));
+    }
+
+    [Fact]
+    public async Task EventBus_PublishAsync_WithZeroSubscribers_StringOverload_DoesNotThrow()
+    {
+        _logger.LogInformation("Starting {TestMethod}", nameof(EventBus_PublishAsync_WithZeroSubscribers_StringOverload_DoesNotThrow));
+        // Arrange
+        var eventBus = new EventBus(_logger);
+
+        // Act & Assert - Should not throw
+        await eventBus.PublishAsync("FeatureFlagCreated", 1, "test-flag", "admin@example.com");
+
+        // Assert - If we get here, no exception was thrown
+        Assert.True(true);
+        _logger.LogInformation("Finished {TestMethod}", nameof(EventBus_PublishAsync_WithZeroSubscribers_StringOverload_DoesNotThrow));
+    }
+
+    [Fact]
+    public async Task EventBus_PublishAsync_IsSynchronous_NotFireAndForget()
+    {
+        _logger.LogInformation("Starting {TestMethod}", nameof(EventBus_PublishAsync_IsSynchronous_NotFireAndForget));
+        // Arrange
+        var eventBus = new EventBus(_logger);
+        var subscriber = new TestSubscriber();
+        eventBus.Subscribe(subscriber);
+
+        var @event = new FeatureFlagEvent
+        {
+            EventType = "FeatureFlagCreated",
+            FeatureFlagId = 1,
+            FeatureFlagKey = "test-flag"
+        };
+
+        // Act
+        var publishTask = eventBus.PublishAsync(@event);
+
+        // Assert - Task should be completed synchronously (not fire-and-forget)
+        // If it were fire-and-forget, the task would complete before subscribers are notified
+        Assert.True(publishTask.IsCompleted, "PublishAsync should complete synchronously (not fire-and-forget)");
+        Assert.True(subscriber.WasCalled, "Subscriber should have been called before PublishAsync returns");
+        _logger.LogInformation("Finished {TestMethod}", nameof(EventBus_PublishAsync_IsSynchronous_NotFireAndForget));
+    }
+
+    [Fact]
+    public async Task EventBus_PublishAsync_UnsubscribeDuringPublish_StopsFurtherDelivery()
+    {
+        _logger.LogInformation("Starting {TestMethod}", nameof(EventBus_PublishAsync_UnsubscribeDuringPublish_StopsFurtherDelivery));
+        // Arrange
+        var eventBus = new EventBus(_logger);
+        var subscriber1 = new TestSubscriber();
+        var subscriber2 = new TestSubscriber();
+        var subscriber3 = new TestSubscriber();
+        eventBus.Subscribe(subscriber1);
+        eventBus.Subscribe(subscriber2);
+        eventBus.Subscribe(subscriber3);
+
+        var @event = new FeatureFlagEvent
+        {
+            EventType = "FeatureFlagCreated",
+            FeatureFlagId = 1,
+            FeatureFlagKey = "test-flag"
+        };
+
+        // Act - Unsubscribe subscriber2 before publishing
+        eventBus.Unsubscribe(subscriber2);
+        await eventBus.PublishAsync(@event);
+
+        // Assert - subscriber2 should not have been called
+        Assert.True(subscriber1.WasCalled, "Subscriber1 should have received the event");
+        Assert.False(subscriber2.WasCalled, "Subscriber2 should NOT have received the event after unsubscribe");
+        Assert.True(subscriber3.WasCalled, "Subscriber3 should have received the event");
+        _logger.LogInformation("Finished {TestMethod}", nameof(EventBus_PublishAsync_UnsubscribeDuringPublish_StopsFurtherDelivery));
+    }
+
+    [Fact]
+    public async Task EventBus_PublishAsync_UnsubscribeMidStream_StopsDeliveryToUnsubscribed()
+    {
+        _logger.LogInformation("Starting {TestMethod}", nameof(EventBus_PublishAsync_UnsubscribeMidStream_StopsDeliveryToUnsubscribed));
+        // Arrange - Test that unsubscribing during a publish doesn't affect current publish
+        // but prevents future publishes
+        var eventBus = new EventBus(_logger);
+        var subscriber1 = new TestSubscriber();
+        var subscriber2 = new TestSubscriber();
+        eventBus.Subscribe(subscriber1);
+        eventBus.Subscribe(subscriber2);
+
+        var @event1 = new FeatureFlagEvent
+        {
+            EventType = "FeatureFlagCreated",
+            FeatureFlagId = 1,
+            FeatureFlagKey = "test-flag-1"
+        };
+
+        var @event2 = new FeatureFlagEvent
+        {
+            EventType = "FeatureFlagCreated",
+            FeatureFlagId = 2,
+            FeatureFlagKey = "test-flag-2"
+        };
+
+        // Act - First publish with both subscribers
+        await eventBus.PublishAsync(@event1);
+
+        // Unsubscribe subscriber2
+        eventBus.Unsubscribe(subscriber2);
+
+        // Second publish - only subscriber1 should receive
+        await eventBus.PublishAsync(@event2);
+
+        // Assert - Both should have received first event, only subscriber1 second event
+        Assert.True(subscriber1.WasCalled, "Subscriber1 should have received first event");
+        Assert.True(subscriber2.WasCalled, "Subscriber2 should have received first event");
+
+        // Verify subscriber2 didn't receive second event by checking LastEvent
+        Assert.Equal("test-flag-1", subscriber2.LastEvent?.FeatureFlagKey);
+        Assert.Equal("test-flag-2", subscriber1.LastEvent?.FeatureFlagKey);
+        _logger.LogInformation("Finished {TestMethod}", nameof(EventBus_PublishAsync_UnsubscribeMidStream_StopsDeliveryToUnsubscribed));
+    }
+
     #endregion
 
     #region EventLoggingSubscriber Tests
