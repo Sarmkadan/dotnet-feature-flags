@@ -127,9 +127,17 @@ public static class HashingUtilities
 
     /// <summary>
     /// Verifies a password against a PBKDF2 hash created by HashPassword.
+    /// Returns false for a null/empty password or hash, malformed base64, or a hash of the wrong length.
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="iterations"/>, <paramref name="saltSize"/> or <paramref name="hashSize"/> is not greater than 0.
+    /// </exception>
     public static bool VerifyPassword(string password, string hash, int iterations = 10000, int saltSize = 16, int hashSize = 20)
     {
+        if (iterations <= 0) throw new ArgumentOutOfRangeException(nameof(iterations), "Iterations must be greater than 0");
+        if (saltSize <= 0) throw new ArgumentOutOfRangeException(nameof(saltSize), "Salt size must be greater than 0");
+        if (hashSize <= 0) throw new ArgumentOutOfRangeException(nameof(hashSize), "Hash size must be greater than 0");
+
         if (string.IsNullOrEmpty(password) || string.IsNullOrEmpty(hash))
         {
             return false;
@@ -150,17 +158,9 @@ public static class HashingUtilities
             var computedHash = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, hashSize);
 
             // Constant-time comparison to prevent timing attacks
-            for (int i = 0; i < hashSize; i++)
-            {
-                if (hashBytes[saltSize + i] != computedHash[i])
-                {
-                    return false;
-                }
-            }
-
-            return true;
+            return CryptographicOperations.FixedTimeEquals(hashBytes.AsSpan(saltSize, hashSize), computedHash);
         }
-        catch
+        catch (FormatException)
         {
             return false;
         }
@@ -182,18 +182,49 @@ public static class HashingUtilities
     /// </summary>
     public static string ComputeHmacSha256(string payload, string secret)
     {
+        return Convert.ToHexStringLower(ComputeHmacSha256Bytes(payload, secret));
+    }
+
+    /// <summary>
+    /// Verifies an HMAC-SHA256 signature produced by ComputeHmacSha256 (or WebhookService), comparing in constant time.
+    /// </summary>
+    /// <param name="payload">The exact request body that was signed; must not be null or empty.</param>
+    /// <param name="secret">The shared secret used to sign the payload; must not be null or empty.</param>
+    /// <param name="signatureHex">Hex digest without any "sha256=" prefix; upper or lower case is accepted.</param>
+    /// <returns>
+    /// True when <paramref name="signatureHex"/> decodes to the expected 32-byte digest. False for null, empty, malformed or wrong-length signatures.
+    /// </returns>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="payload"/> or <paramref name="secret"/> is null or empty.</exception>
+    public static bool VerifyHmacSha256(string payload, string secret, string signatureHex)
+    {
+        var expected = ComputeHmacSha256Bytes(payload, secret);
+
+        if (string.IsNullOrEmpty(signatureHex))
+        {
+            return false;
+        }
+
+        byte[] provided;
+        try
+        {
+            provided = Convert.FromHexString(signatureHex);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        return CryptographicOperations.FixedTimeEquals(expected, provided);
+    }
+
+    private static byte[] ComputeHmacSha256Bytes(string payload, string secret)
+    {
         if (string.IsNullOrEmpty(payload))
             throw new ArgumentException("Payload cannot be null or empty", nameof(payload));
         if (string.IsNullOrEmpty(secret))
             throw new ArgumentException("Secret cannot be null or empty", nameof(secret));
 
-        var keyBytes = Encoding.UTF8.GetBytes(secret);
-        var payloadBytes = Encoding.UTF8.GetBytes(payload);
-
-        using (var hmac = new HMACSHA256(keyBytes))
-        {
-            var hashBytes = hmac.ComputeHash(payloadBytes);
-            return BitConverter.ToString(hashBytes).Replace("-", "").ToLowerInvariant();
-        }
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
+        return hmac.ComputeHash(Encoding.UTF8.GetBytes(payload));
     }
 }

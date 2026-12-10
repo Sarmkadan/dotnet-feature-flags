@@ -378,4 +378,92 @@ public class HashingUtilitiesTests
         // Assert
         Assert.Equal(result1, result2);
     }
+
+    [Fact]
+    public void VerifyPassword_WithCustomParameters_RoundTrips()
+    {
+        // Arrange
+        var password = "customParams!";
+        var hash = HashingUtilities.HashPassword(password, iterations: 1000, saltSize: 8, hashSize: 16);
+
+        // Act & Assert
+        Assert.True(HashingUtilities.VerifyPassword(password, hash, iterations: 1000, saltSize: 8, hashSize: 16));
+        Assert.False(HashingUtilities.VerifyPassword("otherPassword", hash, iterations: 1000, saltSize: 8, hashSize: 16));
+    }
+
+    [Fact]
+    public void VerifyPassword_WithTamperedHash_ReturnsFalse()
+    {
+        // Arrange
+        var password = "securePassword456!";
+        var hashBytes = Convert.FromBase64String(HashingUtilities.HashPassword(password));
+        hashBytes[^1] ^= 0x01;
+        var tampered = Convert.ToBase64String(hashBytes);
+
+        // Act
+        var result = HashingUtilities.VerifyPassword(password, tampered);
+
+        // Assert
+        Assert.False(result);
+    }
+
+    [Fact]
+    public void VerifyPassword_WithInvalidBase64_ReturnsFalse()
+    {
+        // Act
+        var result = HashingUtilities.VerifyPassword("securePassword456!", "!!!not-base64!!!");
+
+        // Assert
+        Assert.False(result);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void VerifyPassword_WithNonPositiveIterations_ThrowsArgumentOutOfRangeException(int iterations)
+    {
+        // Arrange
+        var password = "securePassword456!";
+        var hash = HashingUtilities.HashPassword(password);
+
+        // Act & Assert
+        Assert.Throws<ArgumentOutOfRangeException>(() => HashingUtilities.VerifyPassword(password, hash, iterations));
+    }
+
+    [Fact]
+    public void VerifyHmacSha256_WithCorrectSignature_ReturnsTrue()
+    {
+        // Arrange
+        var signature = HashingUtilities.ComputeHmacSha256(TestInput, "secret");
+
+        // Act
+        var result = HashingUtilities.VerifyHmacSha256(TestInput, "secret", signature);
+
+        // Assert
+        Assert.True(result);
+    }
+
+    [Fact]
+    public void VerifyHmacSha256_WithWrongSignature_ReturnsFalse()
+    {
+        // Arrange
+        var signature = HashingUtilities.ComputeHmacSha256(TestInput, "other-secret");
+
+        // Act
+        var result = HashingUtilities.VerifyHmacSha256(TestInput, "secret", signature);
+
+        // Assert
+        Assert.False(result);
+    }
+
+    [Fact]
+    public void VerifyHmacSha256_WithWrongLengthSignature_ReturnsFalse()
+    {
+        // Arrange
+        var signature = HashingUtilities.ComputeHmacSha256(TestInput, "secret");
+
+        // Act & Assert
+        Assert.False(HashingUtilities.VerifyHmacSha256(TestInput, "secret", signature[..62]));
+        Assert.False(HashingUtilities.VerifyHmacSha256(TestInput, "secret", signature + "00"));
+    }
 }
