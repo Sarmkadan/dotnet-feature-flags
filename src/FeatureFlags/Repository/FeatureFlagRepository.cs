@@ -364,7 +364,7 @@ public class FeatureFlagRepository : IFeatureFlagRepository {
     Task<FeatureFlag?> IRepository<FeatureFlag>.GetByIdAsync(int id) => GetByIdAsync(id);
     Task<FeatureFlag?> IFeatureFlagRepository.GetByKeyAsync(string key) => GetByKeyAsync(key);
     Task<int> IFeatureFlagRepository.GetTotalCountAsync() => GetTotalCountAsync();
-    Task<FeatureFlag?> IFeatureFlagRepository.GetWithRulesAsync(int featureFlagId) => GetWithRulesAsync(featureFlagId);
+    Task<FeatureFlag?> IFeatureFlagRepository.GetWithRulesAsync(int featureFlagId, CancellationToken cancellationToken) => GetWithRulesAsync(featureFlagId, cancellationToken);
     Task<FeatureFlag?> IFeatureFlagRepository.GetWithVariantsAsync(int featureFlagId) => GetWithVariantsAsync(featureFlagId);
     Task<FeatureFlag?> IFeatureFlagRepository.GetWithAuditLogsAsync(int featureFlagId) => GetWithAuditLogsAsync(featureFlagId);
     Task<bool> IFeatureFlagRepository.KeyExistsAsync(string key) => KeyExistsAsync(key);

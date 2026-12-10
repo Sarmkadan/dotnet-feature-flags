@@ -123,13 +123,34 @@ public sealed class RuleEvaluationServiceReasonTests
     }
 
     [Fact]
-    public async Task EvaluateWithReasonAsync_FlagMissing_ThrowsRuleEvaluationException()
+    public async Task EvaluateWithReasonAsync_FlagMissing_ThrowsFeatureFlagNotFoundException()
     {
-        _repositoryMock.Setup(r => r.GetWithRulesAsync(1)).ReturnsAsync((FeatureFlag?)null);
+        _repositoryMock.Setup(r => r.GetWithRulesAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync((FeatureFlag?)null);
         var userContext = new UserContext { UserId = "user1", Email = "user@test.com", Country = "US" };
 
         var act = () => _service.EvaluateWithReasonAsync(Flag, userContext);
 
-        await act.Should().ThrowAsync<RuleEvaluationException>();
+        await act.Should().ThrowAsync<FeatureFlagNotFoundException>();
+    }
+
+    [Fact]
+    public async Task EvaluateWithReasonAsync_PreCancelledToken_ThrowsOperationCanceledExceptionUnwrapped()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        // Mirror the real repository: it observes the token and throws when it is already cancelled.
+        _repositoryMock
+            .Setup(r => r.GetWithRulesAsync(1, It.IsAny<CancellationToken>()))
+            .Returns<int, CancellationToken>((_, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult<FeatureFlag?>(Flag);
+            });
+        var userContext = new UserContext { UserId = "user1", Email = "user@test.com", Country = "US" };
+
+        var act = () => _service.EvaluateWithReasonAsync(Flag, userContext, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _repositoryMock.Verify(r => r.GetWithRulesAsync(1, cts.Token), Times.Once);
     }
 }

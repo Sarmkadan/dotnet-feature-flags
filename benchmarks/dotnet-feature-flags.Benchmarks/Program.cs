@@ -666,7 +666,7 @@ internal class MockFeatureFlagRepository : IFeatureFlagRepository
     public Task DeleteAsync(int id) => Task.CompletedTask;
     public Task<bool> ExistsAsync(int id) => Task.FromResult(false);
     public Task SaveChangesAsync() => Task.CompletedTask;
-    public Task<FeatureFlag?> GetWithRulesAsync(int id) => Task.FromResult<FeatureFlag?>(null);
+    public Task<FeatureFlag?> GetWithRulesAsync(int id, CancellationToken cancellationToken = default) => Task.FromResult<FeatureFlag?>(null);
     public Task<FeatureFlag?> GetWithVariantsAsync(int id) => Task.FromResult<FeatureFlag?>(null);
     public Task<FeatureFlag?> GetWithAuditLogsAsync(int featureFlagId) => Task.FromResult<FeatureFlag?>(null);
     public Task<IEnumerable<FeatureFlag>> GetRecentlyModifiedAsync(int count) => Task.FromResult(Enumerable.Empty<FeatureFlag>());

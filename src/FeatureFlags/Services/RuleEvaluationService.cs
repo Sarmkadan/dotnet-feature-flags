@@ -61,19 +61,19 @@ public class RuleEvaluationService : IRuleEvaluationService {
         ArgumentNullException.ThrowIfNull(featureFlag);
         ArgumentNullException.ThrowIfNull(userContext);
 
-        _logger.LogInformation("Starting evaluation for feature flag {FeatureFlagId}", featureFlag.Id);
+        _logger.LogDebug("Starting evaluation for feature flag {FeatureFlagId}", featureFlag.Id);
         try
         {
-            var flagWithRules = await _repository.GetWithRulesAsync(featureFlag.Id);
+            var flagWithRules = await _repository.GetWithRulesAsync(featureFlag.Id, cancellationToken);
             if (flagWithRules is null)
             {
-                _logger.LogInformation("Evaluation finished for feature flag {FeatureFlagId}: flag not found", featureFlag.Id);
+                _logger.LogDebug("Evaluation finished for feature flag {FeatureFlagId}: flag not found", featureFlag.Id);
                 throw new FeatureFlagNotFoundException(featureFlag.Key);
             }
 
             if (!flagWithRules.Rules.Any())
             {
-                _logger.LogInformation("Evaluation finished for feature flag {FeatureFlagId}: no rules", featureFlag.Id);
+                _logger.LogDebug("Evaluation finished for feature flag {FeatureFlagId}: no rules", featureFlag.Id);
                 return EvaluationResult.Fallthrough();
             }
 
@@ -84,23 +84,23 @@ public class RuleEvaluationService : IRuleEvaluationService {
 
             if (!applicableRules.Any())
             {
-                _logger.LogInformation("Evaluation finished for feature flag {FeatureFlagId}: no applicable rules", featureFlag.Id);
+                _logger.LogDebug("Evaluation finished for feature flag {FeatureFlagId}: no applicable rules", featureFlag.Id);
                 return EvaluationResult.Fallthrough();
             }
 
             foreach (var rule in applicableRules)
             {
-                if (await EvaluateRuleAsync(rule, userContext))
+                if (await EvaluateRuleAsync(rule, userContext, cancellationToken))
                 {
-                    _logger.LogInformation("Evaluation finished for feature flag {FeatureFlagId}: rule {RuleId} matched", featureFlag.Id, rule.Id);
+                    _logger.LogDebug("Evaluation finished for feature flag {FeatureFlagId}: rule {RuleId} matched", featureFlag.Id, rule.Id);
                     return EvaluationResult.RuleMatched(rule.Id);
                 }
             }
 
-            _logger.LogInformation("Evaluation finished for feature flag {FeatureFlagId}: no matching rules", featureFlag.Id);
+            _logger.LogDebug("Evaluation finished for feature flag {FeatureFlagId}: no matching rules", featureFlag.Id);
             return EvaluationResult.Fallthrough();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not FeatureFlagNotFoundException and not OperationCanceledException)
         {
             _logger.LogError(ex, "Error evaluating rules for feature flag {Key}", featureFlag.Key);
             throw new RuleEvaluationException($"Failed to evaluate rules for feature flag '{featureFlag.Key}'", ex);
@@ -119,7 +119,7 @@ public class RuleEvaluationService : IRuleEvaluationService {
         ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(userContext);
 
-        _logger.LogInformation("Starting rule evaluation for {RuleId}", rule.Id);
+        _logger.LogDebug("Starting rule evaluation for {RuleId}", rule.Id);
         if (!rule.IsActive)
         {
             _logger.LogWarning("Rule {RuleId} is inactive", rule.Id);
@@ -141,7 +141,7 @@ public class RuleEvaluationService : IRuleEvaluationService {
 
         var results = activeConditions.Select(c => EvaluateCondition(c, userContext)).ToList();
 
-        _logger.LogInformation("Completed rule evaluation for {RuleId}: {Result}", rule.Id, results.All(r => r));
+        _logger.LogDebug("Completed rule evaluation for {RuleId}: {Result}", rule.Id, results.All(r => r));
         return rule.ConditionLogic.Equals("AND", StringComparison.OrdinalIgnoreCase)
             ? results.All(r => r)
             : results.Any(r => r);
