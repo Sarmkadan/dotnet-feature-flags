@@ -5,6 +5,7 @@
 // CTO & Software Architect
 // ====================================================================
 
+using System.Collections.Concurrent;
 using FeatureFlags.Caching;
 using FeatureFlags.Configuration;
 using FeatureFlags.Events;
@@ -28,6 +29,10 @@ public sealed class FeatureFlagCache : IFeatureFlagCache, IEventSubscriber, IDis
     private readonly FeatureStoreRefreshTracker _refreshTracker;
     private readonly ILogger<FeatureFlagCache> _logger;
     private readonly CancellationTokenSource _cleanupCts;
+
+    // Maps flag ID to the cache key under which that flag was stored, so ID-based invalidation can
+    // reach the entry even when the event or caller only knows the ID (e.g. after a key rename).
+    private readonly ConcurrentDictionary<int, string> _cacheKeysById = new();
 
     /// <summary>
     /// Cache key prefix to avoid collisions with other cached items.
@@ -133,6 +138,7 @@ public sealed class FeatureFlagCache : IFeatureFlagCache, IEventSubscriber, IDis
             // Cache the flag with TTL
             var ttl = TimeSpan.FromMinutes(_options.CacheDurationMinutes);
             _cacheService.Set(cacheKey, featureFlag, ttl);
+            _cacheKeysById[featureFlag.Id] = cacheKey;
             _logger.LogDebug("Cached flag {Key} with TTL: {TtlMinutes} minutes", key, _options.CacheDurationMinutes);
         }
 
@@ -150,10 +156,11 @@ public sealed class FeatureFlagCache : IFeatureFlagCache, IEventSubscriber, IDis
             return;
         }
 
-        // Invalidate by ID - we need to find the key first
-        // For now, we'll use a wildcard approach to clear all cache entries
-        // A more sophisticated approach would track keys by ID
-        _cacheService.Remove($"{CacheKeyPrefix}id:{flagId}");
+        if (_cacheKeysById.TryRemove(flagId, out var cacheKey))
+        {
+            _cacheService.Remove(cacheKey);
+        }
+
         _logger.LogDebug("Invalidated cache for flag ID: {FlagId}", flagId);
     }
 
@@ -182,6 +189,7 @@ public sealed class FeatureFlagCache : IFeatureFlagCache, IEventSubscriber, IDis
     {
         // Note: In a real distributed cache, we might need a more sophisticated approach
         // For now, we'll just clear all cache entries
+        _cacheKeysById.Clear();
         _cacheService.Clear();
         _logger.LogInformation("Cleared all feature flag cache entries");
     }
