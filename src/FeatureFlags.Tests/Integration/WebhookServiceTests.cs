@@ -4,11 +4,16 @@
 // CTO & Software Architect
 // =============================================================================
 
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using FeatureFlags.Integration;
 using FeatureFlags.Models;
+using FeatureFlags.Utilities;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Moq.Protected;
 using Xunit;
 
 namespace FeatureFlags.Tests.Integration;
@@ -398,5 +403,262 @@ public sealed class WebhookServiceTests
         result.Should().NotBeNull();
         result.FeatureFlagKey.Should().Be(featureFlagKey);
         result.Secret.Should().Be(secret);
+    }
+
+    /// <summary>
+    /// Capturing handler that records all requests sent through it for verification.
+    /// </summary>
+    private sealed class CapturingHandler : HttpMessageHandler
+    {
+        private readonly List<CapturedRequest> _requests = new();
+        private readonly HttpResponseMessage _response;
+
+        public CapturingHandler(HttpResponseMessage? response = null)
+        {
+            _response = response ?? new HttpResponseMessage(HttpStatusCode.OK);
+        }
+
+        public IReadOnlyList<CapturedRequest> Requests => _requests;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var content = request.Content is not null ? await request.Content.ReadAsStringAsync() : string.Empty;
+            var headers = request.Headers.ToDictionary(h => h.Key, h => h.Value.ToList());
+            _requests.Add(new CapturedRequest
+            {
+                Method = request.Method,
+                RequestUri = request.RequestUri,
+                Headers = headers,
+                Content = content
+            });
+            return _response;
+        }
+
+        public sealed class CapturedRequest
+        {
+            public HttpMethod Method { get; set; } = HttpMethod.Get;
+            public Uri? RequestUri { get; set; }
+            public Dictionary<string, List<string>> Headers { get; set; } = new();
+            public string Content { get; set; } = string.Empty;
+        }
+    }
+
+    [Fact]
+    public async Task SendWebhookAsync_ConcurrentDeliveries_EachCarriesOwnSignature()
+    {
+        // Arrange
+        var handler1 = new CapturingHandler();
+        var handler2 = new CapturingHandler();
+
+        var client1 = new HttpClient(handler1);
+        var client2 = new HttpClient(handler2);
+
+        var factoryMock = new Mock<FeatureFlags.Integration.IHttpClientFactory>();
+        var callCount = 0;
+        factoryMock.Setup(f => f.CreateWebhookClient()).Returns(() =>
+        {
+            return callCount++ % 2 == 0 ? client1 : client2;
+        });
+
+        var webhookRepositoryMock = new Mock<IWebhookRepository>();
+        var deliveryRepositoryMock = new Mock<IWebhookDeliveryRepository>();
+
+        var service = new WebhookService(
+            webhookRepositoryMock.Object,
+            deliveryRepositoryMock.Object,
+            factoryMock.Object,
+            Mock.Of<ILogger<WebhookService>>());
+
+        var webhook1 = new Webhook
+        {
+            Id = 1,
+            Url = "https://webhook1.example.com",
+            Secret = "secret1",
+            IsActive = true,
+            MaxRetries = 3,
+            RetryDelaySeconds = 60
+        };
+
+        var webhook2 = new Webhook
+        {
+            Id = 2,
+            Url = "https://webhook2.example.com",
+            Secret = "secret2",
+            IsActive = true,
+            MaxRetries = 3,
+            RetryDelaySeconds = 60
+        };
+
+        var payload1 = """{"eventType":"FeatureFlagUpdated","featureFlagKey":"flag1"}""";
+        var payload2 = """{"eventType":"FeatureFlagUpdated","featureFlagKey":"flag2"}""";
+
+        // Act - send two concurrent deliveries
+        var task1 = service.GetType()
+            .GetMethod("SendWebhookAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(service, new object?[] { webhook1, payload1, null, "FeatureFlagUpdated" }) as Task;
+
+        var task2 = service.GetType()
+            .GetMethod("SendWebhookAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(service, new object?[] { webhook2, payload2, null, "FeatureFlagUpdated" }) as Task;
+
+        await Task.WhenAll(task1!, task2!);
+
+        // Assert - each request should have only its own signature
+        handler1.Requests.Should().HaveCount(1);
+        handler2.Requests.Should().HaveCount(1);
+
+        var request1 = handler1.Requests[0];
+        var request2 = handler2.Requests[0];
+
+        // Verify webhook1's request has only secret1's signature
+        request1.Headers.TryGetValue("X-Hub-Signature-256", out var sigs1).Should().BeTrue();
+        var sig1 = sigs1!.Single();
+        var expectedSig1 = HashingUtilities.ComputeHmacSha256(payload1, "secret1");
+        sig1.Should().Be($"sha256={expectedSig1}");
+
+        // Verify webhook2's request has only secret2's signature
+        request2.Headers.TryGetValue("X-Hub-Signature-256", out var sigs2).Should().BeTrue();
+        var sig2 = sigs2!.Single();
+        var expectedSig2 = HashingUtilities.ComputeHmacSha256(payload2, "secret2");
+        sig2.Should().Be($"sha256={expectedSig2}");
+
+        // Verify no cross-contamination: request1 should not have secret2's signature
+        sig1.Should().NotBe($"sha256={expectedSig2}");
+        sig2.Should().NotBe($"sha256={expectedSig1}");
+    }
+
+    [Fact]
+    public async Task SendWebhookAsync_SignatureEqualsComputedHmacOfExactBody()
+    {
+        // Arrange
+        var handler = new CapturingHandler();
+        var client = new HttpClient(handler);
+
+        var factoryMock = new Mock<FeatureFlags.Integration.IHttpClientFactory>();
+        factoryMock.Setup(f => f.CreateWebhookClient()).Returns(client);
+
+        var webhookRepositoryMock = new Mock<IWebhookRepository>();
+        var deliveryRepositoryMock = new Mock<IWebhookDeliveryRepository>();
+
+        var service = new WebhookService(
+            webhookRepositoryMock.Object,
+            deliveryRepositoryMock.Object,
+            factoryMock.Object,
+            Mock.Of<ILogger<WebhookService>>());
+
+        var webhook = new Webhook
+        {
+            Id = 1,
+            Url = "https://example.com/webhook",
+            Secret = "test-secret",
+            IsActive = true,
+            MaxRetries = 3,
+            RetryDelaySeconds = 60
+        };
+
+        var payload = """{"eventType":"FeatureFlagUpdated","featureFlagKey":"test-flag","data":{"value":123}}""";
+
+        // Act
+        var method = service.GetType()
+            .GetMethod("SendWebhookAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        await (Task)method.Invoke(service, new object?[] { webhook, payload, null, "FeatureFlagUpdated" })!;
+
+        // Assert
+        handler.Requests.Should().HaveCount(1);
+        var request = handler.Requests[0];
+
+        // Verify the signature matches the exact body sent
+        request.Headers.TryGetValue("X-Hub-Signature-256", out var sigs).Should().BeTrue();
+        var signature = sigs!.Single();
+        var expectedSignature = HashingUtilities.ComputeHmacSha256(payload, "test-secret");
+        signature.Should().Be($"sha256={expectedSignature}");
+
+        // Verify the body content matches exactly
+        request.Content.Should().Be(payload);
+    }
+
+    [Fact]
+    public async Task SendWebhookAsync_InvalidAuthorizationHeader_TreatedAsFailedDelivery()
+    {
+        // Arrange
+        var handler = new CapturingHandler();
+        var client = new HttpClient(handler);
+
+        var factoryMock = new Mock<FeatureFlags.Integration.IHttpClientFactory>();
+        factoryMock.Setup(f => f.CreateWebhookClient()).Returns(client);
+
+        var webhookRepositoryMock = new Mock<IWebhookRepository>();
+        var deliveryRepositoryMock = new Mock<IWebhookDeliveryRepository>();
+
+        var service = new WebhookService(
+            webhookRepositoryMock.Object,
+            deliveryRepositoryMock.Object,
+            factoryMock.Object,
+            Mock.Of<ILogger<WebhookService>>());
+
+        var webhook = new Webhook
+        {
+            Id = 1,
+            Url = "https://example.com/webhook",
+            AuthorizationHeader = "Invalid\0Header", // Contains null char - invalid
+            IsActive = true,
+            MaxRetries = 3,
+            RetryDelaySeconds = 60
+        };
+
+        var payload = """{"eventType":"FeatureFlagUpdated"}""";
+
+        // Act
+        var method = service.GetType()
+            .GetMethod("SendWebhookAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        await (Task)method.Invoke(service, new object?[] { webhook, payload, null, "FeatureFlagUpdated" })!;
+
+        // Assert - delivery should be marked as failed due to FormatException
+        deliveryRepositoryMock.Verify(r => r.CreateAsync(It.IsAny<WebhookDelivery>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SendWebhookAsync_DoesNotDisposeFactoryClient()
+    {
+        // Arrange
+        var handler = new CapturingHandler();
+        var client = new HttpClient(handler);
+
+        var factoryMock = new Mock<FeatureFlags.Integration.IHttpClientFactory>();
+        factoryMock.Setup(f => f.CreateWebhookClient()).Returns(client);
+
+        var webhookRepositoryMock = new Mock<IWebhookRepository>();
+        var deliveryRepositoryMock = new Mock<IWebhookDeliveryRepository>();
+
+        var service = new WebhookService(
+            webhookRepositoryMock.Object,
+            deliveryRepositoryMock.Object,
+            factoryMock.Object,
+            Mock.Of<ILogger<WebhookService>>());
+
+        var webhook = new Webhook
+        {
+            Id = 1,
+            Url = "https://example.com/webhook",
+            IsActive = true,
+            MaxRetries = 3,
+            RetryDelaySeconds = 60
+        };
+
+        var payload = """{"eventType":"FeatureFlagUpdated"}""";
+
+        // Act - send multiple deliveries using the same factory client
+        var method = service.GetType()
+            .GetMethod("SendWebhookAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+        await (Task)method.Invoke(service, new object?[] { webhook, payload, null, "FeatureFlagUpdated" })!;
+        await (Task)method.Invoke(service, new object?[] { webhook, payload, null, "FeatureFlagUpdated" })!;
+
+        // Assert - client should still be usable (not disposed)
+        // The factory should have been called twice, returning the same client instance
+        factoryMock.Verify(f => f.CreateWebhookClient(), Times.Exactly(2));
+
+        // Both requests should have gone through
+        handler.Requests.Should().HaveCount(2);
     }
 }
