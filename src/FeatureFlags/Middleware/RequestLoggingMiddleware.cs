@@ -38,9 +38,8 @@ public sealed class RequestLoggingMiddleware
     /// Invokes the middleware to log the incoming request and the resulting response.
     /// </summary>
     /// <param name="context">The HTTP context for the current request.</param>
-    /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
     /// <returns>A task that represents the asynchronous operation.</returns>
-    public async Task InvokeAsync(HttpContext context, CancellationToken cancellationToken = default)
+    public async Task InvokeAsync(HttpContext context)
     {
         var stopwatch = Stopwatch.StartNew();
         var requestId = context.TraceIdentifier;

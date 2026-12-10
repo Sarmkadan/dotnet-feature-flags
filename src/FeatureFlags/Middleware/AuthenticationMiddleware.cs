@@ -27,7 +27,7 @@ public sealed class AuthenticationMiddleware
         _options = options ?? throw new ArgumentNullException(nameof(options));
     }
 
-    public async Task InvokeAsync(HttpContext context, CancellationToken cancellationToken = default)
+    public async Task InvokeAsync(HttpContext context)
     {
         // Skip authentication for swagger and health check endpoints
         if (IsPublicEndpoint(context.Request.Path))
@@ -42,7 +42,7 @@ public sealed class AuthenticationMiddleware
             if (_options.RequireApiKey)
             {
                 context.Response.StatusCode = 401;
-                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Invalid or missing API key" });
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Invalid or missing API key" }, context.RequestAborted);
                 return;
             }
 
@@ -55,7 +55,7 @@ public sealed class AuthenticationMiddleware
         if (string.IsNullOrEmpty(apiKey) || !ValidateApiKey(apiKey))
         {
             context.Response.StatusCode = 401;
-            await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Invalid or missing API key" });
+            await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Invalid or missing API key" }, context.RequestAborted);
             return;
         }
 

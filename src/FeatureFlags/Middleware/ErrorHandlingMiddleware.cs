@@ -40,7 +40,7 @@ public sealed class ErrorHandlingMiddleware
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task InvokeAsync(HttpContext context, CancellationToken cancellationToken = default)
+    public async Task InvokeAsync(HttpContext context)
     {
         _logger.LogInformation("InvokeAsync started for request {RequestPath} {RequestMethod}",
             context.Request.Path, context.Request.Method);

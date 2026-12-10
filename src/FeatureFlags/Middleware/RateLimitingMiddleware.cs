@@ -47,8 +47,7 @@ public sealed class RateLimitingMiddleware : IDisposable
     /// Invokes the rate limiting logic for the current request.
     /// </summary>
     /// <param name="context">The current HTTP context.</param>
-    /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
-    public async Task InvokeAsync(HttpContext context, CancellationToken cancellationToken = default)
+    public async Task InvokeAsync(HttpContext context)
     {
         var clientId = GetClientIdentifier(context);
 
@@ -65,7 +64,7 @@ public sealed class RateLimitingMiddleware : IDisposable
             {
                 error = "Rate limit exceeded",
                 retryAfter = _options.WindowSeconds
-            });
+            }, context.RequestAborted);
 
             return;
         }
