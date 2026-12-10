@@ -5,6 +5,7 @@
 // =============================================================================
 
 using FeatureFlags.Data;
+using FeatureFlags.Events;
 using FeatureFlags.Enums;
 using FeatureFlags.Models;
 using FeatureFlags.Repository;
@@ -21,15 +22,18 @@ namespace FeatureFlags.Services;
 public class GradualRolloutSchedulerService : IGradualRolloutSchedulerService {
     private readonly FeatureFlagDbContext _context;
     private readonly IAuditLogRepository _auditLogRepository;
+    private readonly IEventBus? _eventBus;
     private readonly ILogger<GradualRolloutSchedulerService> _logger;
 
     public GradualRolloutSchedulerService(
         FeatureFlagDbContext context,
         IAuditLogRepository auditLogRepository,
-        ILogger<GradualRolloutSchedulerService> logger)
+        ILogger<GradualRolloutSchedulerService> logger,
+        IEventBus? eventBus = null)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _auditLogRepository = auditLogRepository ?? throw new ArgumentNullException(nameof(auditLogRepository));
+        _eventBus = eventBus;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -64,6 +68,8 @@ public class GradualRolloutSchedulerService : IGradualRolloutSchedulerService {
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error advancing rollout for feature flag {FlagId}", strategy.FeatureFlagId);
+                // Reset the failed entity's state to prevent it from being retried on the next iteration
+                ResetEntityState(strategy.FeatureFlag);
             }
         }
 
@@ -168,6 +174,27 @@ public class GradualRolloutSchedulerService : IGradualRolloutSchedulerService {
             flag.Key, previousPct, computedPct);
 
         await RecordAuditAsync(flag, modifiedBy, oldSnapshot);
+
+        // Publish FeatureFlagUpdated event for cache invalidation and webhook notification
+        if (_eventBus != null)
+        {
+            var metadata = new Dictionary<string, object?>
+            {
+                { "previousPercentage", previousPct },
+                { "newPercentage", computedPct },
+                { "rolloutStrategyId", strategy.Id },
+                { "advancedBy", modifiedBy }
+            };
+
+            await _eventBus.PublishAsync(
+                "FeatureFlagUpdated",
+                flag.Id,
+                flag.Key,
+                modifiedBy,
+                metadata,
+                cancellationToken);
+        }
+
         return true;
     }
 
@@ -189,6 +216,27 @@ public class GradualRolloutSchedulerService : IGradualRolloutSchedulerService {
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to record rollout audit for flag {Id}", flag.Id);
+        }
+    }
+
+    /// <summary>
+    /// Resets the entity state for a feature flag to prevent failed changes from being retried
+    /// on subsequent SaveChangesAsync calls within the same DbContext.
+    /// </summary>
+    private void ResetEntityState(FeatureFlag flag)
+    {
+        try
+        {
+            var entry = _context.Entry(flag);
+            if (entry.State != EntityState.Detached)
+            {
+                entry.State = EntityState.Unchanged;
+            }
+        }
+        catch
+        {
+            // If the context is a mock or the entity is not tracked, ignore the error
+            // The real DbContext will handle this correctly
         }
     }
 }
