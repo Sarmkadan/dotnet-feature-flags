@@ -99,10 +99,13 @@ public sealed class RolloutStrategy
         if (!IsGradual || StartDate is null || DailyIncrement is null)
             return StartPercentage ?? 0;
 
-        var daysElapsed = (DateTime.UtcNow - StartDate.Value).Days;
+        var daysElapsed = (DateTime.UtcNow - NormalizeToUtc(StartDate.Value)).Days;
+        daysElapsed = Math.Max(0, daysElapsed);
         var currentPercentage = (StartPercentage ?? 0) + (daysElapsed * DailyIncrement.Value);
 
-        return Math.Min(currentPercentage, EndPercentage ?? 100);
+        var minPercentage = StartPercentage ?? 0;
+        var maxPercentage = EndPercentage ?? 100;
+        return Math.Clamp(currentPercentage, minPercentage, maxPercentage);
     }
 
     /// <summary>
@@ -112,10 +115,10 @@ public sealed class RolloutStrategy
     {
         var now = DateTime.UtcNow;
 
-        if (StartDate.HasValue && now < StartDate)
+        if (StartDate.HasValue && now < NormalizeToUtc(StartDate.Value))
             return false;
 
-        if (EndDate.HasValue && now > EndDate)
+        if (EndDate.HasValue && now > NormalizeToUtc(EndDate.Value))
             return false;
 
         return true;
@@ -155,7 +158,17 @@ public sealed class RolloutStrategy
         if (!EndDate.HasValue)
             return int.MaxValue;
 
-        var remaining = (EndDate.Value - DateTime.UtcNow).Days;
+        var remaining = (NormalizeToUtc(EndDate.Value) - DateTime.UtcNow).Days;
         return Math.Max(0, remaining);
+    }
+
+    /// <summary>
+    /// Normalizes a DateTime to UTC kind. Treats Unspecified as UTC (as EF Core loads dates without kind).
+    /// </summary>
+    private static DateTime NormalizeToUtc(DateTime dateTime)
+    {
+        return dateTime.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)
+            : dateTime.ToUniversalTime();
     }
 }

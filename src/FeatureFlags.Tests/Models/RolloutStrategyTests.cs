@@ -71,4 +71,116 @@ public sealed class RolloutStrategyTests
         attribute.Should().NotBeNull();
         attribute!.Value.Should().Be("{ToString(),nq}");
     }
+
+    [Fact]
+    public void GetCurrentPercentage_FutureStartDate_ReturnsStartPercentage()
+    {
+        var strategy = new RolloutStrategy
+        {
+            Type = RolloutType.Percentage,
+            IsGradual = true,
+            StartPercentage = 10,
+            EndPercentage = 100,
+            DailyIncrement = 10,
+            StartDate = DateTime.UtcNow.AddDays(3)
+        };
+
+        strategy.GetCurrentPercentage().Should().Be(10);
+    }
+
+    [Fact]
+    public void GetCurrentPercentage_LargeElapsedTime_CapsAtEndPercentage()
+    {
+        var strategy = new RolloutStrategy
+        {
+            Type = RolloutType.Percentage,
+            IsGradual = true,
+            StartPercentage = 10,
+            EndPercentage = 50,
+            DailyIncrement = 10,
+            StartDate = DateTime.UtcNow.AddDays(-100)
+        };
+
+        strategy.GetCurrentPercentage().Should().Be(50);
+    }
+
+    [Fact]
+    public void GetCurrentPercentage_NonGradualStrategy_ReturnsStartPercentage()
+    {
+        var strategy = new RolloutStrategy
+        {
+            Type = RolloutType.Percentage,
+            IsGradual = false,
+            StartPercentage = 30,
+            EndPercentage = 100,
+            DailyIncrement = 10,
+            StartDate = DateTime.UtcNow.AddDays(-10)
+        };
+
+        strategy.GetCurrentPercentage().Should().Be(30);
+    }
+
+    [Fact]
+    public void GetCurrentPercentage_UnspecifiedKindStartDate_BehavesAsUtc()
+    {
+        var utcStart = DateTime.UtcNow.AddDays(-5);
+        var unspecifiedStart = DateTime.SpecifyKind(utcStart, DateTimeKind.Unspecified);
+
+        var utcStrategy = new RolloutStrategy
+        {
+            Type = RolloutType.Percentage,
+            IsGradual = true,
+            StartPercentage = 10,
+            EndPercentage = 100,
+            DailyIncrement = 10,
+            StartDate = utcStart
+        };
+
+        var unspecifiedStrategy = new RolloutStrategy
+        {
+            Type = RolloutType.Percentage,
+            IsGradual = true,
+            StartPercentage = 10,
+            EndPercentage = 100,
+            DailyIncrement = 10,
+            StartDate = unspecifiedStart
+        };
+
+        utcStrategy.GetCurrentPercentage().Should().Be(unspecifiedStrategy.GetCurrentPercentage());
+    }
+
+    [Fact]
+    public void IsActive_FutureStartDate_ReturnsFalse()
+    {
+        var strategy = new RolloutStrategy
+        {
+            StartDate = DateTime.UtcNow.AddDays(1)
+        };
+
+        strategy.IsActive().Should().BeFalse();
+    }
+
+    [Fact]
+    public void IsActive_UnspecifiedKindStartDate_BehavesAsUtc()
+    {
+        var utcStart = DateTime.UtcNow.AddDays(-1);
+        var unspecifiedStart = DateTime.SpecifyKind(utcStart, DateTimeKind.Unspecified);
+
+        var utcStrategy = new RolloutStrategy { StartDate = utcStart };
+        var unspecifiedStrategy = new RolloutStrategy { StartDate = unspecifiedStart };
+
+        utcStrategy.IsActive().Should().Be(unspecifiedStrategy.IsActive());
+    }
+
+    [Fact]
+    public void GetRemainingDays_UnspecifiedKindEndDate_BehavesAsUtc()
+    {
+        var utcEnd = DateTime.UtcNow.AddDays(5);
+        var unspecifiedEnd = DateTime.SpecifyKind(utcEnd, DateTimeKind.Unspecified);
+
+        var utcStrategy = new RolloutStrategy { EndDate = utcEnd };
+        var unspecifiedStrategy = new RolloutStrategy { EndDate = unspecifiedEnd };
+
+        utcStrategy.GetRemainingDays().Should().Be(unspecifiedStrategy.GetRemainingDays());
+    }
 }
