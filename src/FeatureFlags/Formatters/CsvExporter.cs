@@ -106,6 +106,8 @@ public static class CsvExporter
 
     /// <summary>
     /// Properly escapes CSV values by wrapping in quotes if needed and escaping internal quotes.
+    /// Also neutralizes formula injection by prefixing a single quote when the value starts
+    /// with a dangerous character (=, +, -, @, tab, carriage return).
     /// </summary>
     private static string EscapeCsvValue(string? value)
     {
@@ -114,9 +116,17 @@ public static class CsvExporter
             return string.Empty;
         }
 
-        if (value.Contains(",") || value.Contains("\"") || value.Contains("\n"))
+        var needsQuotes = value.Contains(",") || value.Contains("\"") || value.Contains("\n") || value.Contains("\r");
+        var startsWithDangerousChar = value.Length > 0 && "=+-@\t\r".Contains(value[0]);
+
+        if (needsQuotes || startsWithDangerousChar)
         {
-            return $"\"{value.Replace("\"", "\"\"")}\"";
+            var escaped = value.Replace("\"", "\"\"");
+            if (startsWithDangerousChar)
+            {
+                escaped = "'" + escaped;
+            }
+            return $"\"{escaped}\"";
         }
 
         return value;
@@ -125,7 +135,7 @@ public static class CsvExporter
 
 /// <summary>
 /// Parser for converting CSV data back to FeatureFlag objects.
-/// Handles quoted values and multiple data formats.
+/// Handles quoted values, escaped quotes (""), and quoted fields spanning multiple lines.
 /// </summary>
 public static class CsvParser
 {
@@ -137,23 +147,19 @@ public static class CsvParser
     {
         ArgumentException.ThrowIfNullOrEmpty(csvContent);
         var flags = new List<FeatureFlag>();
-        var lines = csvContent.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
 
-        if (lines.Length < 2)
+        var rows = ParseCsv(csvContent);
+
+        if (rows.Count < 2)
         {
             return flags;
         }
 
-        var headers = ParseCsvLine(lines[0]);
+        var headers = rows[0];
 
-        for (int i = 1; i < lines.Length; i++)
+        for (int i = 1; i < rows.Count; i++)
         {
-            if (string.IsNullOrWhiteSpace(lines[i]))
-            {
-                continue;
-            }
-
-            var values = ParseCsvLine(lines[i]);
+            var values = rows[i];
             var flag = MapRowToFeatureFlag(headers, values);
 
             if (flag is not null)
@@ -165,41 +171,69 @@ public static class CsvParser
         return flags;
     }
 
-    private static string[] ParseCsvLine(string line)
+    /// <summary>
+    /// Parses entire CSV content into rows of string arrays using a state machine
+    /// that correctly handles quoted fields containing newlines and escaped quotes.
+    /// </summary>
+    private static List<string[]> ParseCsv(string csvContent)
     {
-        var values = new List<string>();
-        var current = new StringBuilder();
+        var rows = new List<string[]>();
+        var currentRow = new List<string>();
+        var currentField = new StringBuilder();
         var inQuotes = false;
 
-        for (int i = 0; i < line.Length; i++)
+        for (int i = 0; i < csvContent.Length; i++)
         {
-            var c = line[i];
+            var c = csvContent[i];
 
             if (c == '"')
             {
-                if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
+                if (inQuotes && i + 1 < csvContent.Length && csvContent[i + 1] == '"')
                 {
-                    current.Append('"');
+                    // Escaped quote
+                    currentField.Append('"');
                     i++;
                 }
                 else
                 {
+                    // Toggle quote state
                     inQuotes = !inQuotes;
                 }
             }
             else if (c == ',' && !inQuotes)
             {
-                values.Add(current.ToString());
-                current.Clear();
+                // Field separator
+                currentRow.Add(currentField.ToString());
+                currentField.Clear();
+            }
+            else if ((c == '\n' || c == '\r') && !inQuotes)
+            {
+                // Row separator (handle both \r\n and \n)
+                currentRow.Add(currentField.ToString());
+                currentField.Clear();
+                rows.Add(currentRow.ToArray());
+                currentRow.Clear();
+
+                // Skip \n if we're on \r\n
+                if (c == '\r' && i + 1 < csvContent.Length && csvContent[i + 1] == '\n')
+                {
+                    i++;
+                }
             }
             else
             {
-                current.Append(c);
+                currentField.Append(c);
             }
         }
 
-        values.Add(current.ToString());
-        return values.ToArray();
+        // Handle last field/row if no trailing newline
+        if (currentField.Length > 0 || currentRow.Count > 0)
+        {
+            currentRow.Add(currentField.ToString());
+            rows.Add(currentRow.ToArray());
+        }
+
+        return rows;
     }
 
     private static FeatureFlag? MapRowToFeatureFlag(string[] headers, string[] values)
