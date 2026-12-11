@@ -168,4 +168,106 @@ public class WebhookValidationTests
         // Assert
         Assert.Contains("MaxRetries cannot be negative.", problems);
     }
+
+    /// <summary>
+    /// Tests that Validate() rejects URLs whose host is loopback, link-local, private, unspecified,
+    /// multicast or localhost, using default options.
+    /// </summary>
+    [Theory]
+    [InlineData("http://127.0.0.1/hook")]
+    [InlineData("http://127.255.255.254/hook")]
+    [InlineData("http://169.254.169.254/latest/meta-data/")]
+    [InlineData("http://10.0.0.5/hook")]
+    [InlineData("http://172.16.0.1/hook")]
+    [InlineData("http://172.31.255.255/hook")]
+    [InlineData("http://192.168.1.10/hook")]
+    [InlineData("http://0.0.0.0/hook")]
+    [InlineData("http://224.0.0.1/hook")]
+    [InlineData("http://[::]/hook")]
+    [InlineData("http://[::1]/hook")]
+    [InlineData("http://[fe80::1]/hook")]
+    [InlineData("http://[fc00::1]/hook")]
+    [InlineData("http://[fd12:3456:789a::1]/hook")]
+    [InlineData("http://[ff02::1]/hook")]
+    [InlineData("http://[::ffff:127.0.0.1]/hook")]
+    [InlineData("http://[::ffff:169.254.169.254]/hook")]
+    [InlineData("http://localhost/hook")]
+    [InlineData("http://LOCALHOST:8080/hook")]
+    [InlineData("http://api.localhost/hook")]
+    public void Validate_BlockedTargetUrl_ReturnsProblem(string url)
+    {
+        // Arrange
+        var webhook = CreateValidWebhook();
+        webhook.Url = url;
+
+        // Act
+        var problems = webhook.Validate();
+
+        // Assert
+        Assert.Contains(problems, p => p.StartsWith("Url must not target", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Tests that Validate() accepts public hosts and public addresses, including the
+    /// addresses just outside the 172.16/12 private range.
+    /// </summary>
+    [Theory]
+    [InlineData("https://hooks.example.com/webhook")]
+    [InlineData("http://8.8.8.8/hook")]
+    [InlineData("http://172.15.255.255/hook")]
+    [InlineData("http://172.32.0.1/hook")]
+    [InlineData("http://[::ffff:8.8.8.8]/hook")]
+    [InlineData("http://[2606:4700:4700::1111]/hook")]
+    public void Validate_PublicTargetUrl_ReturnsNoProblems(string url)
+    {
+        // Arrange
+        var webhook = CreateValidWebhook();
+        webhook.Url = url;
+
+        // Act
+        var problems = webhook.Validate();
+
+        // Assert
+        Assert.Empty(problems);
+    }
+
+    /// <summary>
+    /// Tests that Validate() accepts loopback and private targets when AllowPrivateNetworkTargets is enabled.
+    /// </summary>
+    [Theory]
+    [InlineData("http://127.0.0.1/hook")]
+    [InlineData("http://10.0.0.5/hook")]
+    [InlineData("http://[::ffff:192.168.1.10]/hook")]
+    [InlineData("http://localhost/hook")]
+    public void Validate_PrivateTargetUrl_WithOptionEnabled_ReturnsNoProblems(string url)
+    {
+        // Arrange
+        var webhook = CreateValidWebhook();
+        webhook.Url = url;
+        var options = new WebhookOptions { AllowPrivateNetworkTargets = true };
+
+        // Act
+        var problems = webhook.Validate(options);
+
+        // Assert
+        Assert.Empty(problems);
+    }
+
+    /// <summary>
+    /// Tests that the options overload still rejects private targets when AllowPrivateNetworkTargets is disabled.
+    /// </summary>
+    [Fact]
+    public void Validate_PrivateTargetUrl_WithOptionDisabled_ReturnsProblem()
+    {
+        // Arrange
+        var webhook = CreateValidWebhook();
+        webhook.Url = "http://10.0.0.5/hook";
+        var options = new WebhookOptions { AllowPrivateNetworkTargets = false };
+
+        // Act
+        var problems = webhook.Validate(options);
+
+        // Assert
+        Assert.Contains(problems, p => p.StartsWith("Url must not target", StringComparison.Ordinal));
+    }
 }

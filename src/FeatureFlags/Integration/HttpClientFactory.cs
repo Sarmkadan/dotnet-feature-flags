@@ -6,6 +6,7 @@
 
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using FeatureFlags.Events;
 using FeatureFlags.Exceptions;
 
@@ -61,14 +62,23 @@ public sealed class DefaultHttpClientFactory : IHttpClientFactory {
 /// </summary>
 public static class HttpClientConfiguration
 {
-    public static IServiceCollection AddFeatureFlagHttpClients(this IServiceCollection services)
+    /// <summary>
+    /// Registers the feature flag HTTP clients and the webhook delivery resilience pipeline.
+    /// </summary>
+    /// <param name="services">The service collection to register services with.</param>
+    /// <param name="webhookOptions">Webhook target options; when null, private and loopback targets are blocked.</param>
+    /// <returns>The configured service collection.</returns>
+    public static IServiceCollection AddFeatureFlagHttpClients(this IServiceCollection services, WebhookOptions? webhookOptions = null)
     {
+        var targetOptions = webhookOptions ?? new WebhookOptions();
+
         services.AddSingleton<WebhookCircuitBreakerRegistry>();
         services.AddSingleton(new WebhookResilienceOptions());
         services.AddTransient<WebhookResilienceHandler>();
 
         services.AddHttpClient("WebhookClient")
             .SetHandlerLifetime(TimeSpan.FromMinutes(5))
+            .ConfigurePrimaryHttpMessageHandler(() => CreateWebhookPrimaryHandler(targetOptions))
             .AddHttpMessageHandler<WebhookResilienceHandler>();
 
         services.AddHttpClient("ExternalApiClient")
@@ -77,6 +87,67 @@ public static class HttpClientConfiguration
         services.AddSingleton<IHttpClientFactory, DefaultHttpClientFactory>();
 
         return services;
+    }
+
+    private static HttpMessageHandler CreateWebhookPrimaryHandler(WebhookOptions options)
+    {
+        var handler = new SocketsHttpHandler();
+
+        // The check runs for every new connection (including redirects) and connects to the
+        // resolved address itself, so a DNS answer cannot change between validation and connect.
+        if (!options.AllowPrivateNetworkTargets)
+        {
+            handler.ConnectCallback = ConnectToPublicAddressAsync;
+        }
+
+        return handler;
+    }
+
+    private static async ValueTask<Stream> ConnectToPublicAddressAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        var endPoint = context.DnsEndPoint;
+
+        var addresses = IPAddress.TryParse(endPoint.Host, out var literal)
+            ? new[] { literal }
+            : await Dns.GetHostAddressesAsync(endPoint.Host, cancellationToken);
+
+        if (addresses.Length == 0)
+        {
+            throw new HttpRequestException("Webhook target host did not resolve to any address.");
+        }
+
+        if (addresses.Any(WebhookValidation.IsBlockedAddress))
+        {
+            throw new HttpRequestException("Webhook target resolves to a blocked address.");
+        }
+
+        SocketException? lastError = null;
+        foreach (var address in addresses)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(address, endPoint.Port), cancellationToken);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (SocketException ex)
+            {
+                socket.Dispose();
+                lastError = ex;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
+        if (lastError is not null)
+        {
+            throw lastError;
+        }
+
+        throw new HttpRequestException("Webhook target could not be reached.");
     }
 }
 

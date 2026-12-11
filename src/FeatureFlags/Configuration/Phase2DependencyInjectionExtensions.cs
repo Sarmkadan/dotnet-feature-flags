@@ -59,8 +59,13 @@ public static class Phase2DependencyInjectionExtensions
         services.AddScoped<IWebhookDeliveryRepository, WebhookDeliveryRepository>();
         services.AddScoped<HttpApiClient>();
 
+        // Register webhook target options (SSRF guard; private targets are blocked unless opted in)
+        var webhookOptions = new WebhookOptions();
+        configuration.GetSection("Webhooks").Bind(webhookOptions);
+        services.AddSingleton(webhookOptions);
+
         // Register HTTP client factory
-        services.AddFeatureFlagHttpClients();
+        services.AddFeatureFlagHttpClients(webhookOptions);
 
         // Register event system
         services.AddEventSystem();

@@ -37,6 +37,7 @@ public sealed class WebhookService : IWebhookService {
     private readonly IWebhookDeliveryRepository _deliveryRepository;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<WebhookService> _logger;
+    private readonly WebhookOptions _options;
 
     // Converts zero-based retry count to one-based attempt number for logging/display
     private const int FirstAttemptNumber = 1;
@@ -45,13 +46,23 @@ public sealed class WebhookService : IWebhookService {
         IWebhookRepository webhookRepository,
         IWebhookDeliveryRepository deliveryRepository,
         IHttpClientFactory httpClientFactory,
-        ILogger<WebhookService> logger)
+        ILogger<WebhookService> logger,
+        WebhookOptions? webhookOptions = null)
     {
         _webhookRepository = webhookRepository ?? throw new ArgumentNullException(nameof(webhookRepository));
         _deliveryRepository = deliveryRepository ?? throw new ArgumentNullException(nameof(deliveryRepository));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _options = webhookOptions ?? new WebhookOptions();
     }
+
+    /// <summary>
+    /// Returns true when the URL's host is a blocked target under the current options.
+    /// </summary>
+    private bool IsBlockedTarget(string url) =>
+        !_options.AllowPrivateNetworkTargets
+        && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && WebhookValidation.IsBlockedHost(uri.Host);
 
     /// <summary>
     /// Registers a new webhook with the provided configuration.
@@ -71,6 +82,9 @@ public sealed class WebhookService : IWebhookService {
 
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             throw new ArgumentException("URL must be a valid absolute HTTP or HTTPS address", nameof(url));
+
+        if (IsBlockedTarget(url))
+            throw new ArgumentException(WebhookValidation.BlockedTargetMessage, nameof(url));
 
         if (string.IsNullOrWhiteSpace(description))
             throw new ArgumentException("Description cannot be empty", nameof(description));
@@ -158,6 +172,11 @@ public sealed class WebhookService : IWebhookService {
 
         if (!string.IsNullOrEmpty(url))
         {
+            if (IsBlockedTarget(url))
+            {
+                return false;
+            }
+
             webhook.Url = url;
         }
 
