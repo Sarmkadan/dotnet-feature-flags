@@ -7,6 +7,7 @@
 using FeatureFlags.Exceptions;
 using FeatureFlags.Models;
 using FeatureFlags.Services;
+using FeatureFlags.Utilities;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json.Serialization;
 
@@ -280,6 +281,14 @@ public class FeatureFlagController : ControllerBase {
 
         try
         {
+            string? etag = null;
+            if (request.IncludeETag)
+            {
+                etag = await GetQuotedETagAsync(cancellationToken);
+                if (IsNotModified(etag))
+                    return StatusCode(304); // Not Modified
+            }
+
             var results = await _featureFlagService.EvaluateAllAsync(
                 request.UserContext,
                 request.IncludeVariants,
@@ -303,7 +312,7 @@ public class FeatureFlagController : ControllerBase {
             var response = new BulkEvaluationResponse
             {
                 Results = responseResults,
-                ETag = request.IncludeETag ? await _featureFlagService.GetFeatureFlagsETagAsync(cancellationToken) : null
+                ETag = etag
             };
 
             return Ok(response);
@@ -359,16 +368,12 @@ public class FeatureFlagController : ControllerBase {
                 CustomAttributes = new Dictionary<string, string>()
             };
 
-            // Check ETag for caching
+            string? etag = null;
             if (includeETag)
             {
-                var currentETag = await _featureFlagService.GetFeatureFlagsETagAsync(cancellationToken);
-                if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatch) && ifNoneMatch == currentETag)
-                {
+                etag = await GetQuotedETagAsync(cancellationToken);
+                if (IsNotModified(etag))
                     return StatusCode(304); // Not Modified
-                }
-
-                Response.Headers.Append("ETag", currentETag);
             }
 
             var results = await _featureFlagService.EvaluateAllAsync(
@@ -394,7 +399,7 @@ public class FeatureFlagController : ControllerBase {
             var response = new BulkEvaluationResponse
             {
                 Results = responseResults,
-                ETag = includeETag ? await _featureFlagService.GetFeatureFlagsETagAsync(cancellationToken) : null
+                ETag = etag
             };
 
             return Ok(response);
@@ -404,6 +409,28 @@ public class FeatureFlagController : ControllerBase {
             _logger.LogError(ex, "Error during bulk feature flag evaluation (GET)");
             return StatusCode(500, "Error during bulk feature flag evaluation");
         }
+    }
+
+    /// <summary>
+    /// Computes the configuration ETag once for the request and sets it on the response as a quoted entity tag.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The quoted ETag, for example <c>"9e107d9d"</c>.</returns>
+    private async Task<string> GetQuotedETagAsync(CancellationToken cancellationToken)
+    {
+        var etag = ETagUtilities.ToQuoted(await _featureFlagService.GetFeatureFlagsETagAsync(cancellationToken));
+        Response.Headers["ETag"] = etag;
+        return etag;
+    }
+
+    /// <summary>
+    /// Checks the request's If-None-Match header against the current ETag.
+    /// </summary>
+    /// <param name="etag">The current quoted ETag.</param>
+    /// <returns>True when the client's cached representation is still current and a 304 should be returned.</returns>
+    private bool IsNotModified(string etag)
+    {
+        return ETagUtilities.MatchesIfNoneMatch(Request.Headers["If-None-Match"].ToString(), etag);
     }
 }
 
