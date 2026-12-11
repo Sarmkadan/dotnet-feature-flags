@@ -468,7 +468,7 @@ public class FeatureFlagService : IFeatureFlagService {
                 break;
             }
         }
-        
+
         if (selectedVariantKey == null) {
             selectedVariantKey = featureFlag.Variants.FirstOrDefault()?.VariantKey;
         }
@@ -638,39 +638,13 @@ public class FeatureFlagService : IFeatureFlagService {
             // Get all feature flags with rules and conditions so targeting edits change the hash
             var allFlags = await _featureFlagRepository.GetAllWithRulesAsync();
 
-            // Create a stable representation of the configuration
-            var configString = string.Join(
-                "|",
-                allFlags
-                    .OrderBy(f => f.Key)
-                    .Select(BuildConfigurationSignature)
-            );
-
-            return HashingUtilities.ComputeMd5(configString);
+            return ETagUtilities.ComputeETag(allFlags);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error generating feature flags ETag");
             throw new FeatureFlagDataException("Failed to generate feature flags ETag", ex);
         }
-    }
-
-    private static string BuildConfigurationSignature(FeatureFlag flag)
-    {
-        var rules = string.Join(
-            ",",
-            flag.Rules
-                .OrderBy(r => r.Id)
-                .Select(r => $"{r.Id}/{r.Priority}/{r.IsActive}/{r.ConditionLogic}/{r.UpdatedAt:O}/[" +
-                    string.Join(
-                        ";",
-                        r.Conditions
-                            .OrderBy(c => c.Id)
-                            .Select(c => $"{c.Id}/{c.IsActive}/{c.AttributeName}/{c.Operator}/{c.ExpectedValue}")) +
-                    "]")
-        );
-
-        return $"{flag.Key}:{flag.IsEnabled}:{flag.RolloutType}:{flag.PercentageRollout}:{flag.UpdatedAt:O}:{rules}";
     }
 
     private async Task PublishBulkEvaluationEventAsync(

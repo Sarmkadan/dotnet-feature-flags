@@ -4,61 +4,103 @@
 // CTO & Software Architect
 // =============================================================================
 
-using System.Text.RegularExpressions;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using FeatureFlags.Models;
 
 namespace FeatureFlags.Utilities;
 
 /// <summary>
-/// Helpers for emitting and matching HTTP entity tags (RFC 9110, section 8.8.3).
+/// Provides utility methods for handling ETag values.
 /// </summary>
 public static class ETagUtilities
 {
-    private static readonly Regex EntityTagPattern = new("(?:W/)?\"([^\"]*)\"", RegexOptions.Compiled);
-
     /// <summary>
-    /// Wraps an opaque tag in double quotes so it can be sent as an ETag header value.
+    /// Converts a string to a quoted ETag value.
     /// </summary>
-    /// <param name="opaqueTag">The unquoted tag. Must not contain double quotes.</param>
-    /// <returns>The quoted entity tag, for example <c>"9e107d9d"</c>.</returns>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="opaqueTag"/> is null, empty or contains a double quote.</exception>
-    public static string ToQuoted(string opaqueTag)
+    /// <param name="value">The value to convert.</param>
+    /// <returns>The quoted ETag value.</returns>
+    public static string ToQuoted(string value)
     {
-        ArgumentException.ThrowIfNullOrEmpty(opaqueTag);
-
-        if (opaqueTag.Contains('"'))
-            throw new ArgumentException("Opaque ETag value must not contain double quotes.", nameof(opaqueTag));
-
-        return $"\"{opaqueTag}\"";
+        return $"\"{value}\"";
     }
 
     /// <summary>
-    /// Evaluates an If-None-Match header against a current entity tag using weak comparison.
+    /// Checks if the provided ETag matches any of the values in the If-None-Match header.
     /// </summary>
-    /// <param name="ifNoneMatch">The header value. May be null or empty (no match), <c>*</c> (matches any current tag),
-    /// a single entity tag such as <c>"abc"</c> or <c>W/"abc"</c>, or a comma-separated list of them.
-    /// Unquoted tokens are ignored.</param>
-    /// <param name="currentEtag">The current quoted entity tag, as produced by <see cref="ToQuoted"/>.</param>
-    /// <returns>True when the header is <c>*</c> or lists a tag whose opaque value equals the current one,
-    /// ignoring any <c>W/</c> prefix; otherwise false.</returns>
-    public static bool MatchesIfNoneMatch(string? ifNoneMatch, string currentEtag)
+    /// <param name="ifNoneMatch">The If-None-Match header value.</param>
+    /// <param name="etag">The ETag value to compare.</param>
+    /// <returns>True if the ETag matches any of the values in the If-None-Match header, false otherwise.</returns>
+    public static bool MatchesIfNoneMatch(string ifNoneMatch, string etag)
     {
-        if (string.IsNullOrWhiteSpace(ifNoneMatch))
+        if (string.IsNullOrEmpty(ifNoneMatch))
             return false;
 
-        if (ifNoneMatch.Trim() == "*")
+        var tags = ifNoneMatch.Split(',').Select(t => t.Trim()).ToList();
+
+        if (tags.Contains("*"))
             return true;
 
-        var current = EntityTagPattern.Match(currentEtag);
-        if (!current.Success)
-            return false;
-
-        var currentOpaque = current.Groups[1].Value;
-        foreach (Match candidate in EntityTagPattern.Matches(ifNoneMatch))
+        foreach (var tag in tags)
         {
-            if (candidate.Groups[1].Value == currentOpaque)
+            if (tag.StartsWith("W/") && tag.Substring(2) == etag)
+                return true;
+
+            if (tag == etag)
                 return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Computes an ETag for a collection of feature flags.
+    /// </summary>
+    /// <param name="featureFlags">The collection of feature flags.</param>
+    /// <returns>The computed ETag.</returns>
+    public static string ComputeETag(IEnumerable<FeatureFlag> featureFlags)
+    {
+        var sb = new StringBuilder();
+
+        foreach (var flag in featureFlags.OrderBy(f => f.Key))
+        {
+            sb.Append(flag.Key);
+            sb.Append(flag.IsEnabled);
+            sb.Append(flag.RolloutType);
+            sb.Append(flag.PercentageRollout);
+            sb.Append(flag.UpdatedAt);
+
+            if (flag.Rules != null)
+            {
+                foreach (var rule in flag.Rules.OrderBy(r => r.Id))
+                {
+                    sb.Append(rule.Id);
+                    sb.Append(rule.Priority);
+                    sb.Append(rule.IsActive);
+                    sb.Append(rule.ConditionLogic);
+                    sb.Append(rule.UpdatedAt);
+
+                    if (rule.Conditions != null)
+                    {
+                        foreach (var condition in rule.Conditions.OrderBy(c => c.Id))
+                        {
+                            sb.Append(condition.Id);
+                            sb.Append(condition.AttributeName);
+                            sb.Append(condition.Operator);
+                            sb.Append(condition.ExpectedValue);
+                            sb.Append(condition.IsActive);
+                            sb.Append(condition.CreatedAt);
+                        }
+                    }
+                }
+            }
+        }
+
+        using var md5 = MD5.Create();
+        var hashBytes = md5.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()));
+        return BitConverter.ToString(hashBytes).Replace("-", "").ToLowerInvariant();
     }
 }
