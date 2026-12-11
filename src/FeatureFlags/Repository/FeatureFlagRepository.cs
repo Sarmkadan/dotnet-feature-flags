@@ -152,6 +152,18 @@ public class FeatureFlagRepository : IFeatureFlagRepository {
     }
 
     /// <summary>
+    /// Retrieves all feature flags including their rules and their conditions.
+    /// </summary>
+    /// <returns>A collection of feature flags with rules and conditions eagerly loaded.</returns>
+    public async Task<IEnumerable<FeatureFlag>> GetAllWithRulesAsync()
+    {
+        return await _context.FeatureFlags
+            .Include(f => f.Rules)
+            .ThenInclude(r => r.Conditions)
+            .ToListAsync();
+    }
+
+    /// <summary>
     /// Retrieves a feature flag including its rules and their conditions.
     /// </summary>
     /// <param name="featureFlagId">The unique identifier of the feature flag.</param>

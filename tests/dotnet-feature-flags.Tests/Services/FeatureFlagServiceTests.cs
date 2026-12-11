@@ -53,6 +53,41 @@ public sealed class FeatureFlagServiceTests
     }
 
     [Fact]
+    public async Task GetFeatureFlagsETagAsync_WhenOnlyRuleOrConditionChanges_ReturnsDifferentETag()
+    {
+        // Arrange — flag and rule UpdatedAt stay the same, so only the nested rule/condition data can change the hash
+        var updatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var condition = new Condition
+        {
+            Id = 100, RuleId = 10, AttributeName = "country", Operator = ConditionOperator.Equals,
+            ExpectedValue = "US", IsActive = true
+        };
+        var rule = new Rule
+        {
+            Id = 10, FeatureFlagId = 1, Name = "us-users", Priority = 1, IsActive = true,
+            ConditionLogic = "AND", UpdatedAt = updatedAt, Conditions = new List<Condition> { condition }
+        };
+        var flag = new FeatureFlag
+        {
+            Id = 1, Key = "beta", IsEnabled = true, UpdatedAt = updatedAt, Rules = new List<Rule> { rule }
+        };
+        _featureFlagRepositoryMock
+            .Setup(r => r.GetAllWithRulesAsync())
+            .ReturnsAsync(new List<FeatureFlag> { flag });
+
+        // Act
+        var original = await _service.GetFeatureFlagsETagAsync();
+        condition.ExpectedValue = "DE";
+        var afterConditionChange = await _service.GetFeatureFlagsETagAsync();
+        rule.Priority = 2;
+        var afterPriorityChange = await _service.GetFeatureFlagsETagAsync();
+
+        // Assert
+        afterConditionChange.Should().NotBe(original);
+        afterPriorityChange.Should().NotBe(afterConditionChange);
+    }
+
+    [Fact]
     public async Task IsEnabledAsync_WithEmptyKey_ThrowsArgumentException()
     {
         // Arrange

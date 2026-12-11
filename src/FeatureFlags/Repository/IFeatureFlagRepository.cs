@@ -54,6 +54,10 @@ public interface IFeatureFlagRepository : IRepository<FeatureFlag>
     /// <returns>The feature flag if found, otherwise null.</returns>
     Task<FeatureFlag?> GetWithRulesAsync(int featureFlagId, CancellationToken cancellationToken = default);
 
+    /// <summary>Gets all feature flags, each with its rules and their conditions loaded.</summary>
+    /// <returns>All feature flags; <c>Rules</c> and each rule's <c>Conditions</c> are populated.</returns>
+    Task<IEnumerable<FeatureFlag>> GetAllWithRulesAsync();
+
     /// <summary>Gets a feature flag by ID, including its A/B test variants.</summary>
     /// <param name="featureFlagId">The ID of the feature flag.</param>
     /// <returns>The feature flag if found, otherwise null.</returns>

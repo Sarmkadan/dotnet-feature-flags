@@ -264,6 +264,7 @@ public class FeatureFlagController : ControllerBase {
     /// <summary>
     /// Evaluates all active feature flags for a given user context in a single batch.
     /// This endpoint is optimized for session initialization where clients need all flag states.
+    /// Supports ETag caching via If-None-Match header (RFC 9110).
     /// </summary>
     /// <param name="request">The bulk evaluation request containing user context.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -327,6 +328,7 @@ public class FeatureFlagController : ControllerBase {
     /// <summary>
     /// Evaluates all active feature flags for a given user context using GET method.
     /// This endpoint supports ETag caching for efficient session initialization.
+    /// Supports ETag caching via If-None-Match header (RFC 9110).
     /// </summary>
     /// <param name="userId">The user identifier.</param>
     /// <param name="email">The user email.</param>
@@ -412,19 +414,30 @@ public class FeatureFlagController : ControllerBase {
     }
 
     /// <summary>
-    /// Computes the configuration ETag once for the request and sets it on the response as a quoted entity tag.
+    /// Computes the configuration ETag once per request and sets it on the response as a quoted entity tag.
+    /// Uses HttpContext.Items to cache the ETag for the duration of the request.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The quoted ETag, for example <c>"9e107d9d"</c>.</returns>
     private async Task<string> GetQuotedETagAsync(CancellationToken cancellationToken)
     {
+        const string etagKey = "FeatureFlags_ETag";
+
+        if (HttpContext.Items.TryGetValue(etagKey, out var cached) && cached is string cachedEtag)
+        {
+            Response.Headers["ETag"] = cachedEtag;
+            return cachedEtag;
+        }
+
         var etag = ETagUtilities.ToQuoted(await _featureFlagService.GetFeatureFlagsETagAsync(cancellationToken));
+        HttpContext.Items[etagKey] = etag;
         Response.Headers["ETag"] = etag;
         return etag;
     }
 
     /// <summary>
     /// Checks the request's If-None-Match header against the current ETag.
+    /// Supports RFC 9110: quoted ETags, weak comparison (W/), comma-separated lists, and "*" wildcard.
     /// </summary>
     /// <param name="etag">The current quoted ETag.</param>
     /// <returns>True when the client's cached representation is still current and a 304 should be returned.</returns>

@@ -125,4 +125,100 @@ public sealed class FeatureFlagControllerTests
         result.Should().BeOfType<NoContentResult>();
         _featureFlagServiceMock.Verify(s => s.EnableFeatureFlagAsync(1, It.IsAny<string>()), Times.Once);
     }
+
+    [Theory]
+    [InlineData("\"abc123\"")]
+    [InlineData("W/\"abc123\"")]
+    [InlineData("\"stale\", W/\"abc123\", \"other\"")]
+    [InlineData("*")]
+    public async Task EvaluateAllGet_WhenIfNoneMatchMatches_ReturnsNotModified(string ifNoneMatch)
+    {
+        // Arrange
+        SetupCurrentETag("abc123");
+        _controller.HttpContext.Request.Headers["If-None-Match"] = ifNoneMatch;
+
+        // Act
+        var result = await _controller.EvaluateAllGet(userId: "user1", email: "user@test.com", includeETag: true);
+
+        // Assert
+        result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(304);
+        _controller.HttpContext.Response.Headers["ETag"].ToString().Should().Be("\"abc123\"");
+        _featureFlagServiceMock.Verify(
+            s => s.EvaluateAllAsync(It.IsAny<UserContext>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task EvaluateAllGet_WhenETagMismatches_ReturnsOkWithQuotedETag()
+    {
+        // Arrange
+        SetupCurrentETag("abc123");
+        SetupEvaluateAll();
+        _controller.HttpContext.Request.Headers["If-None-Match"] = "\"stale\"";
+
+        // Act
+        var result = await _controller.EvaluateAllGet(userId: "user1", email: "user@test.com", includeETag: true);
+
+        // Assert
+        result.Should().BeOfType<OkObjectResult>();
+        _controller.HttpContext.Response.Headers["ETag"].ToString().Should().Be("\"abc123\"");
+    }
+
+    [Fact]
+    public async Task EvaluateAll_WhenIfNoneMatchMatches_ReturnsNotModified()
+    {
+        // Arrange
+        SetupCurrentETag("abc123");
+        _controller.HttpContext.Request.Headers["If-None-Match"] = "W/\"abc123\"";
+        var request = new FeatureFlags.Controllers.BulkEvaluationRequest
+        {
+            UserContext = new UserContext { UserId = "user1", Email = "user@test.com" },
+            IncludeETag = true
+        };
+
+        // Act
+        var result = await _controller.EvaluateAll(request);
+
+        // Assert
+        result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(304);
+        _featureFlagServiceMock.Verify(
+            s => s.EvaluateAllAsync(It.IsAny<UserContext>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task EvaluateAll_WhenETagMismatches_ReturnsOkWithQuotedETagInHeaderAndBody()
+    {
+        // Arrange
+        SetupCurrentETag("abc123");
+        SetupEvaluateAll();
+        _controller.HttpContext.Request.Headers["If-None-Match"] = "\"stale\"";
+        var request = new FeatureFlags.Controllers.BulkEvaluationRequest
+        {
+            UserContext = new UserContext { UserId = "user1", Email = "user@test.com" },
+            IncludeETag = true
+        };
+
+        // Act
+        var result = await _controller.EvaluateAll(request);
+
+        // Assert
+        var ok = result.Should().BeOfType<OkObjectResult>().Subject;
+        ok.Value.Should().BeOfType<FeatureFlags.Controllers.BulkEvaluationResponse>().Which.ETag.Should().Be("\"abc123\"");
+        _controller.HttpContext.Response.Headers["ETag"].ToString().Should().Be("\"abc123\"");
+    }
+
+    private void SetupCurrentETag(string opaqueTag)
+    {
+        _featureFlagServiceMock
+            .Setup(s => s.GetFeatureFlagsETagAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(opaqueTag);
+    }
+
+    private void SetupEvaluateAll()
+    {
+        _featureFlagServiceMock
+            .Setup(s => s.EvaluateAllAsync(It.IsAny<UserContext>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, BulkEvaluationResult>());
+    }
 }
